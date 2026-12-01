@@ -14,6 +14,7 @@ from app.config import Settings
 from app.errors import RepoTooLarge
 from app.ingest.filters import KINDS,skip_reason_for_content, skip_reason_for_path,count_lines, classify_kind
 from app.ingest.github import GithubClient,parse_github_url,ResolvedRepo
+from app.ingest.symbols import build_symbol_index, save_symbol_index
 
 MANIFEST_NAME = "manifest.json"
 FILES_DIR = "files"
@@ -183,3 +184,83 @@ def _collides(rel: PurePosixPath, seen_files: set[str], dir_casing: dict[str, st
             return True
     return False
 
+# store
+class SnapshotStore:
+    def __init__(self,settings: Settings, github: GithubClient):
+        self._settings=settings
+        self._github= github
+        self._locks: dict[str,asyncio.Lock] ={}
+
+    @property
+    def limits(self)-> ExtractLimits:
+        s =self._settings
+        return ExtractLimits(max_code_lines=s.max_code_lines,
+        max_total_lines=s.max_total_lines,
+        max_files=s.max_repo_files,
+        max_file_bytes=s.max_file_bytes,
+        max_members=s.max_tar_members,)
+
+    async def get(self, repo_url: str, ref: str | None = None) -> Snapshot:
+        """URL -> resolved SHA -> cached snapshot (building it if needed)."""
+        resolved = await self._github.resolve(parse_github_url(repo_url, ref))
+        final = self._dir_for(resolved)
+        lock = self._locks.setdefault(str(final), asyncio.Lock())
+        async with lock:
+            cached = load_snapshot(final)
+            if cached is not None:
+                return cached
+            return await self._build(resolved, final)
+
+    def _dir_for(self, r: ResolvedRepo) -> Path:
+        return self._settings.cache_dir / r.owner.lower() / r.repo.lower() / r.sha
+    async def _build(self, resolved: ResolvedRepo, final: Path) -> Snapshot:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=f".tmp-{resolved.sha[:7]}-", dir=final.parent))
+        try:
+            tar_path = tmp / "repo.tar.gz"
+            await self._github.download_tarball(
+                resolved, tar_path, max_bytes=self._settings.max_tarball_bytes
+            )
+            result = await asyncio.to_thread(extract_tarball, tar_path, tmp / FILES_DIR, self.limits)
+            tar_path.unlink()
+            index = await asyncio.to_thread(
+                build_symbol_index, tmp / FILES_DIR, [f.path for f in result.files]
+            )
+            save_symbol_index(index, tmp)
+
+            snap = Snapshot(
+                owner=resolved.owner,
+                repo=resolved.repo,
+                ref=resolved.ref,
+                sha=resolved.sha,
+                created_at=datetime.now(UTC),
+                total_lines=result.total_lines,
+                lines_by_kind={k: result.lines_by_kind[k] for k in KINDS},
+                files=result.files,
+                skipped=dict(result.skipped),
+                case_collisions=result.case_collisions,
+            )
+            (tmp / MANIFEST_NAME).write_text(snap.model_dump_json(exclude={"root"}, indent=2))
+            try:
+                tmp.rename(final)
+            except OSError:
+                shutil.rmtree(tmp, ignore_errors=True)
+                existing = load_snapshot(final)
+                if existing is None:
+                    raise
+                return existing
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+
+        snap.root = final / FILES_DIR
+        return snap
+
+
+def load_snapshot(snapshot_dir: Path) -> Snapshot | None:
+    manifest = snapshot_dir / MANIFEST_NAME
+    if not manifest.is_file():
+        return None
+    snap = Snapshot.model_validate_json(manifest.read_text())
+    snap.root = snapshot_dir / FILES_DIR
+    return snap
