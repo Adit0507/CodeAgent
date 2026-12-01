@@ -8,18 +8,18 @@ class IngestError(Exception):
         self.message=message
 
 class InvalidRepoURL(IngestError):
-    status_code= 404
-    code= "repo_not_found"
+    status_code= 400
+    code= "invalid_repo_url"
 
 class RepoNotFound(IngestError):
     """Also used for private repos: we only support public ones."""
     status_code = 404
     code = "repo_not_found"
 
-class RefNotFound(Exception):
+class RefNotFound(IngestError):
     status_code = 404
     code = "ref_not_found"
-class RepoTooLarge(Exception):
+class RepoTooLarge(IngestError):
     status_code = 413
     code = "repo_too_large"
 
