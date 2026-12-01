@@ -139,7 +139,7 @@ def _strip_generics(s: str) -> str:
     return "".join(out).strip()
 
 # walker
-class Walker:
+class _Walker:
     """One pass over a parse tree, tracking the chain of enclosing containers."""
     def __init__(self,lang: str,path: str):
         self.lang= lang
@@ -430,3 +430,101 @@ class Walker:
             return None
         return None
 
+# building andd persistence
+@dataclass
+class SymbolIndex:
+    symbols: list[Symbol]
+    files_indexed:int
+    files_with_errors:int
+    unavailable_langs: list[str]
+
+    def to_json(self)->str:
+        return json.dumps({
+            "version": INDEX_VERSION,
+            "files_indexed": self.files_indexed,
+            "files_with_errors": self.files_with_errors,
+            "unavailable_languages": self.unavailable_langs,
+            "symbols": [[s.name, s.qualname, s.kind, s.path, s.start, s.end, s.lang] for s in self.symbols],
+        })
+
+    @classmethod
+    def from_json(cls, text:str)-> SymbolIndex |None:
+        data= json.loads(text)
+        if data.get("version")!= INDEX_VERSION:
+            return None
+        return cls(
+            symbols=[Symbol(*row) for row in data["symbols"]],
+            files_indexed=data["files_indexed"],
+            files_with_errors=data["files_with_errors"],
+            unavailable_languages=data["unavailable_languages"],
+        )
+
+_EXPORT_MACRO_RE = re.compile(rb"\b(?:class|struct|union)\s+([A-Z_][A-Z0-9_]*)(?=\s+[A-Za-z_]\w*\s*(?:final\s*)?[:{])")
+_BARE_MACRO_LINE_RE = re.compile(rb"(?m)^[ \t]*([A-Z_][A-Z0-9_]{2,})[ \t]*(?://[^\n]*)?\r?$")
+
+def _blank_group(m: re.Match) -> bytes:
+    return m.group(0)[: m.start(1) - m.start(0)] + b" " * len(m.group(1)) + m.group(0)[m.end(1) - m.start(0) :]
+
+
+def _mask_export_macros(src: bytes) -> bytes:
+    src = _BARE_MACRO_LINE_RE.sub(_blank_group, src)
+    if b"class" in src or b"struct" in src or b"union" in src:
+        src = _EXPORT_MACRO_RE.sub(_blank_group, src)
+    return src
+
+def _load_parsers(langs:Iterable[str])-> tuple[dict,list[str]]:
+    from tree_sitter_language_pack import get_parser
+
+    parsers, missing={},[]
+    for lang in sorted(set(langs)):
+        try:
+            parsers[lang] = get_parser(lang)  
+        except Exception as e:  
+            log.warning("tree-sitter grammar for %s unavailable: %s", lang, e)
+            missing.append(lang)
+    return parsers, missing
+
+def build_symbol_index(root: Path, paths: Iterable[str])-> SymbolIndex:
+    """ parse every supported file under root """
+    by_lang: dict[str, list[str]]= {}
+    for p in paths:
+        lang =language_for(p)
+        if lang:
+            by_lang.setdefault(lang, []).append(p)
+    parsers,missing =_load_parsers(by_lang)
+    symbols: list[Symbol] = []
+    indexed = errors = 0
+    for lang, files in by_lang.items():
+        parser = parsers.get(lang)
+        if parser is None:
+            continue
+        for p in files:
+            src = (root / p).read_bytes()
+            if lang in ("c", "cpp"):
+                src = _mask_export_macros(src)
+            tree = parser.parse(src)
+            indexed += 1
+            errors += tree.root_node.has_error
+            symbols.extend(_Walker(lang, p).walk(tree.root_node))
+    symbols.sort(key=lambda s: (s.path, s.start))
+    return SymbolIndex(symbols, indexed, errors, missing)
+
+def save_symbol_index(index: SymbolIndex, snapshot_dir: Path) -> None:
+    fd, tmp = tempfile.mkstemp(dir=snapshot_dir, prefix=".symbols-", suffix=".json")
+    with os.fdopen(fd, "w") as f:
+        f.write(index.to_json())
+    os.replace(tmp, snapshot_dir / SYMBOLS_NAME)
+
+
+def load_or_build_symbol_index(snapshot_dir: Path, root: Path, paths: Iterable[str]) -> SymbolIndex:
+    """ snapshotsfrom before index existed are indexed on first use """
+    f = snapshot_dir / SYMBOLS_NAME
+    if f.is_file():
+        idx = SymbolIndex.from_json(f.read_text())
+        if idx is not None:
+            return idx
+    idx = build_symbol_index(root, paths)
+    save_symbol_index(idx, snapshot_dir)
+    return idx
+
+    
