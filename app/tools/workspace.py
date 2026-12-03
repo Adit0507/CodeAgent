@@ -105,3 +105,29 @@ class RepoView:
         if norm.casefold() in self._file_fold:
             raise ToolError(f"{norm} is a file,not a directory; use read_file")
         raise ToolError(f"directory not found: {norm!r}." + self._suggest(norm, dirs=True))
+
+    def subdirs(self,d: str)-> list[str]:
+        return sorted(self._subdirs.get(d,()),key=str.casefold)
+    def dir_files(self,d: str)-> list[str]:
+        return sorted(self._dir_files.get(d,()),key=str.casefold)
+    
+    def line(self,path: str)-> str:
+        """ decoded lines of canonical path """
+        cached= self._lines_cache.get(path)
+        if cached is not None:
+            return cached
+
+        disk=(self.root/ path).resolve()
+        if not disk.is_relative_to(self.root):
+            raise ToolError(f"invalid path {path!r}")
+
+        text =disk.read_bytes().decode("utf-8", errors="replace")
+        if text.startswith("﻿"):
+            text= text[1:]
+
+        out = text.split("\n") if text else []
+        if out and out[-1] == "":
+            out.pop()
+        out = [ln[:-1] if ln.endswith("\r") else ln for ln in out]
+        self._lines_cache[path] = out
+        return out
