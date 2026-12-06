@@ -42,3 +42,19 @@ class GetFunctionDefinitionArgs(_Args):
     )
     path: str = Field("", description="Optional directory, file or glob to restrict the lookup to.")
 
+@dataclass
+class ToolSpec:
+    name: str
+    description: str
+    args: type[_Args]
+    run: Callable[[RepoView,Any, Settings], ToolOutput]
+
+def _schema(model: type)-> dict:
+    """ pydantic json schema removin the title """
+    def strip(node):
+        if isinstance(node, dict):
+            return {k: strip(v) for k, v in node.items() if k != "title"}
+        if isinstance(node, list):
+            return [strip(v) for v in node]
+        return node
+    return strip(model.model_json_schema())
