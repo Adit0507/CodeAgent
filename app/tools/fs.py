@@ -65,3 +65,33 @@ def list_directory(view: RepoView, path: str="",depth: int=2,*, max_entries:int=
         out.append(f"  … truncated at {max_entries} entries; list a subdirectory to see more")
 
     return ToolOutput("\n".join(out))
+
+# reading file
+def read_file(view: RepoView, path: str, start_line: int= 1,end_line: int| None =None, *, max_lines: int=300, max_line_chars:int= 400)-> ToolOutput:
+    p= view.resolve_file(path)
+    lines = view.line(p)
+    total =len(lines)
+    if total ==0:
+        return ToolOutput(f"{p} is empty")
+    if start_line <1:
+        raise ToolError("start line must be >=1")
+    if start_line > total:
+        raise ToolError(f"start_line {start_line} is past the end of {p} ({total} lines)")
+    if end_line is not None and end_line<start_line:
+        raise ToolError(f"end_line ({end_line}) is before start_line ({start_line})")
+
+    want_end = min(end_line or total, total)
+    end = min(want_end, start_line + max_lines - 1)
+    width = len(str(end))
+    body = [f"{n:>{width}} | {clip(lines[n - 1], max_line_chars)}" for n in range(start_line, end + 1)]
+    header = f"{p} (lines {start_line}-{end} of {total})"
+    footer = []
+
+    if end_line is None and end< total:
+        footer.append(f"[file continues: {total - end} more lines; next start_line={end + 1}]")
+    elif end< want_end:
+        footer.append(f"[{want_end - end} more requested lines not shown (max {max_lines} per call); "
+                      f"continue with start_line={end + 1}]")
+
+    text= "\n".join([header,*body ,*footer])
+    return ToolOutput(text,[LineRange(p, start_line, end)])
