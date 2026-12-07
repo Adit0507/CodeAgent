@@ -2,6 +2,10 @@ import io
 import tarfile
 import pytest
 from pathlib import Path
+from app.tools.workspace import RepoView
+from app.ingest.filters import classify_kind,count_lines
+from app.ingest.snapshot import FileEntry
+from app.ingest.symbols import build_symbol_index
 
 WRAPPER = "octo-hello-abc1234"
 
@@ -33,3 +37,16 @@ def tarball(tmp_path):
         return make_tarball(tmp_path/ "repo.tar.gz", files,**kw)
     return _make
 
+def make_view(tmp_path: Path, files: dict[str,str], *,index: bool= False)-> RepoView:
+    root = tmp_path / "files"
+    entries= []
+
+    for path,text in files.items():
+        out = root / path
+        out.parent.mkdir(parents=True, exist_ok=True)
+        data = text.encode()
+        out.write_bytes(data)
+        entries.append(FileEntry(path=path, lines=count_lines(data), size=len(data),kind=classify_kind(PurePosixPath(path))))
+
+    symbols= build_symbol_index(root, [e.path for e in entries]) if index else None
+    return RepoView(root,entries,symbols)
