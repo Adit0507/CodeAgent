@@ -36,9 +36,9 @@ class DirStats:
 
 class RepoView:
     def __init__(self,root:Path, files: Iterable[FileEntry], symbols:SymbolIndex|None =None):
-        self.root= root
+        self.root= root.resolve()
         self.symbols= symbols
-        self.files:dict[str,FileEntry] = {f.path for f in files}
+        self.files:dict[str,FileEntry] = {f.path:f for f in files}
         self._file_fold= {p.casefold(): p for p in self.files}
         self._subdirs: dict[str, set[str]]= defaultdict(set)
         self._dir_files: dict[str, list[str]]= defaultdict(list)
@@ -100,7 +100,7 @@ class RepoView:
     def resolve_dir(self,path: str)-> str:
         norm= self.normalize(path)
         hit =self._dir_fold.get(norm.casefold())
-        if hit is None:
+        if hit is not None:
             return hit
         if norm.casefold() in self._file_fold:
             raise ToolError(f"{norm} is a file,not a directory; use read_file")
@@ -111,7 +111,7 @@ class RepoView:
     def dir_files(self,d: str)-> list[str]:
         return sorted(self._dir_files.get(d,()),key=str.casefold)
     
-    def line(self,path: str)-> str:
+    def lines(self,path: str)-> str:
         """ decoded lines of canonical path """
         cached= self._lines_cache.get(path)
         if cached is not None:
