@@ -6,7 +6,7 @@ import re
 from app.errors import ToolError
 from app.tools.workspace import LineRange,RepoView, clip, ToolOutput
 
-_KIND_ORDER ={"code":0, "tests": 1,"docs": 2}
+_KIND_ORDER ={"code":0, "test": 1,"docs": 2}
 _GLOB_CHARS = set("*?[")
 
 def path_filter(view: RepoView,path: str| None):
@@ -64,7 +64,7 @@ def search_code(
     overflow: list[str] = []  # files with matches we had no budget to print
 
     for p in candidates:
-        lines =view.line(p)
+        lines =view.lines(p)
         hits= [i for i ,ln in enumerate(lines) if rx.search(ln)]
         if not hits:
             continue
@@ -77,7 +77,7 @@ def search_code(
         show= hits[:budget]
         shown +=len(show)
 
-        windows =list[list[int]]=[]
+        windows: list[list[int]]=[]
         for i in show:
             l,h =max(0, i-context_lines),min(len(lines) - 1, i + context_lines)
             if windows and l<= windows[-1][1]+ 1:
