@@ -1,7 +1,7 @@
 import io
 import tarfile
 import pytest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from app.tools.workspace import RepoView
 from app.ingest.filters import classify_kind,count_lines
 from app.ingest.snapshot import FileEntry

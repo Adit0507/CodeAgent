@@ -69,7 +69,7 @@ def list_directory(view: RepoView, path: str="",depth: int=2,*, max_entries:int=
 # reading file
 def read_file(view: RepoView, path: str, start_line: int= 1,end_line: int| None =None, *, max_lines: int=300, max_line_chars:int= 400)-> ToolOutput:
     p= view.resolve_file(path)
-    lines = view.line(p)
+    lines = view.lines(p)
     total =len(lines)
     if total ==0:
         return ToolOutput(f"{p} is empty")
