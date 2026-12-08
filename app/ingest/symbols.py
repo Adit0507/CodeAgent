@@ -436,14 +436,14 @@ class SymbolIndex:
     symbols: list[Symbol]
     files_indexed:int
     files_with_errors:int
-    unavailable_langs: list[str]
+    unavailable_languages: list[str]
 
     def to_json(self)->str:
         return json.dumps({
             "version": INDEX_VERSION,
             "files_indexed": self.files_indexed,
             "files_with_errors": self.files_with_errors,
-            "unavailable_languages": self.unavailable_langs,
+            "unavailable_languages": self.unavailable_languages,
             "symbols": [[s.name, s.qualname, s.kind, s.path, s.start, s.end, s.lang] for s in self.symbols],
         })
 

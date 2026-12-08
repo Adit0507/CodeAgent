@@ -128,7 +128,7 @@ def get_function_definitions(view: RepoView,name: str, path:str| None= None, *, 
     all_symbols = view.symbols.symbols if view.symbols else []
 
     for i, s in enumerate(to_show, 1):
-        lines=view.line(s.path)
+        lines=view.lines(s.path)
         out.append("")
         out.append(f"[{i}] {s.kind} {s.qualname} — {s.path}:{s.start}-{s.end}")
         members = _members(all_symbols, s) if s.kind in _CONTAINER_KINDS else []
