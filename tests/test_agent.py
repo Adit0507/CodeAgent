@@ -115,3 +115,57 @@ def test_parallel_calls_answered_in_order(env):
     assert [r["tool_use_id"] for r in results] == [a["id"], b["id"]]
     assert results[0]["is_error"] is False and results[1]["is_error"] is True
     assert "Did you mean: kilo.c" in results[1]["content"] or "not found" in results[1]["content"]
+
+# budgets
+def test_budget_warning_and_refusal(env):
+    result,client =run(env,[
+        msg(tool("search_code", query="a")),
+        msg(tool("search_code", query="b")),
+        msg(tool("search_code", query="c")),
+        msg(tool("search_code", query="d")),  #over budget: not run
+        msg(submit()),
+    ],agent_max_tool_calls=3)
+    contents=[r["messages"][-1]["content"][0]["content"] for r in client.requests[1:]]
+    assert "[2 tool calls left.]" in contents[0]
+    assert "[1 tool call left.]" in contents[1]
+    assert "[Tool budget used up (3 calls). Call submit_answer next.]" in contents[2]
+    refused= client.requests[4]["messages"][-1]["content"][0]
+    assert refused["is_error"] and "budget (3 calls) is used up" in refused["content"]
+    assert result.status == "answered" and result.tool_calls == 3
+
+def test_budget_exhausted_if_model_never_submits(env):
+    result, _ = run(env, [msg(tool("search_code", query="x"))] + [msg(text("still looking"), tool("search_code", query="y"))] * 2, agent_max_tool_calls=1)
+    assert result.status == "budget_exhausted"
+    assert result.answer == "still looking" and result.tool_calls == 1
+
+def test_plain_text_answer_gets_one_nudge(env):
+    result, client = run(env, [msg(text("It's drawn in editorRefreshScreen."), stop="end_turn"), msg(submit())])
+    assert result.status == "answered"
+    assert "Please call submit_answer" in client.requests[1]["messages"][-1]["content"]
+
+def test_plain_text_twice_returns_text(env):
+    result, _ = run(env, [msg(text("Answer A"), stop="end_turn"), msg(text("Answer B"), stop="end_turn")])
+    assert result.status == "no_answer" and result.answer == "Answer B" and result.citations == []
+
+def test_truncated_response_asks_for_shorter_answer(env):
+    result, client = run(env, [msg(text("A very long ans"), stop="max_tokens"), msg(submit())])
+    assert result.status == "answered"
+    assert "cut off" in client.requests[1]["messages"][-1]["content"]
+
+def test_invalid_submit_is_reported_back(env):
+    bad = tool("submit_answer", answer="", citations=[], confidence="high")
+    result, client = run(env, [msg(bad), msg(submit())])
+    err = client.requests[1]["messages"][-1]["content"][0]
+    assert err["is_error"] and "Invalid submit_answer input" in err["content"]
+    assert result.status == "answered"
+
+def test_refusal(env):
+    result, _ = run(env, [msg(text("I can't help with that."), stop="refusal")])
+    assert result.status == "refused" and result.answer == "I can't help with that."
+
+def test_max_turns_hard_stop(env):
+    responses = [msg(tool("no_such_tool")) for _ in range(10)]
+    result, client = run(env, responses, agent_max_tool_calls=3)
+    assert result.status == "budget_exhausted"
+    assert len(client.requests) <= 3 + 4
+
