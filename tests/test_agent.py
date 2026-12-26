@@ -169,3 +169,61 @@ def test_max_turns_hard_stop(env):
     assert result.status == "budget_exhausted"
     assert len(client.requests) <= 3 + 4
 
+# brief
+def test_brief_content(env):
+    snap,view= env
+    brief, seen =build_repo_brief(snap, view,"  Where is main?  ")
+    assert "2 files: 11 lines of code, 0 test, 2 docs" in brief
+    assert "Symbol index: " in brief and " definitions (c)" in brief
+    assert "Tree:\nRepository root" in brief
+    assert "README.md (lines 1-2 of 2):" in brief and "  1 | # Kilo" in brief
+    assert brief.endswith("<question>\nWhere is main?\n</question>")
+    assert seen == [LineRange("README.md", 1, 2)]
+
+# citation repair
+def test_bad_citation_gets_repair_round(env):
+    unseen = submit("main calls it [1].", [("kilo.c", 7, 10)])
+    result, client = run(env, [
+        msg(unseen),
+        msg(tool("read_file", path="kilo.c", start_line=7, end_line=10)),
+        msg(submit("main calls it [1].", [("kilo.c", 7, 10)])),
+    ])
+    feedback = client.requests[1]["messages"][-1]["content"][0]
+    assert feedback["is_error"] and "never shown to you" in feedback["content"]
+    assert result.status == "answered" and result.report.repaired
+    assert result.report.grounding == "verified" and result.citations[0].start_line == 7
+
+def test_repair_grants_extra_calls_past_budget(env):
+    result, client = run(env, [
+        msg(tool("search_code", query="x")),                      
+        msg(submit("main calls it [1].", [("kilo.c", 7, 10)])),  
+        msg(tool("read_file", path="kilo.c", start_line=7, end_line=10)),
+        msg(submit("main calls it [1].", [("kilo.c", 7, 10)])),
+    ], agent_max_tool_calls=1)
+    read_result = client.requests[3]["messages"][-1]["content"][0]
+    assert not read_result["is_error"] and "kilo.c (lines 7-10" in read_result["content"]
+    assert result.status == "answered" and result.tool_calls == 2 and result.report.repaired
+
+def test_second_bad_submit_is_cleaned_not_rejected(env):
+    bad = lambda: submit("Kilo is tiny [1]. main draws [2].", [("README.md", 1, 2), ("kilo.c", 7, 10)])
+    result, client = run(env, [msg(bad()), msg(bad())])
+    assert len(client.requests) == 2  
+    assert result.status == "answered" and not result.report.repaired
+    assert result.answer == "Kilo is tiny [1]. main draws."
+    assert [c.path for c in result.citations] == ["README.md"]
+    assert result.report.grounding == "partial" and result.report.dropped[0].path == "kilo.c"
+
+def test_no_repair_when_disabled(env):
+    result, client = run(env, [msg(submit("x [1]", [("kilo.c", 7, 10)]))], agent_citation_repairs=0)
+    assert len(client.requests) == 1 and result.report.grounding == "none" and result.answer == "x"
+
+def test_json_response_shape(env):
+    from app.schemas import AskResponse, to_response
+    snap, _ = env
+    result, _ = run(env, [msg(tool("read_file", path="kilo.c")), msg(submit("main [1].", [("kilo.c", 7, 10)]))])
+    resp = to_response(snap, "How is the screen drawn?", result)
+    again = AskResponse.model_validate_json(resp.model_dump_json())
+    assert again.status == "answered" and again.grounding == "verified"
+    assert again.repo.url == f"https://github.com/antirez/kilo/tree/{'c' * 40}"
+    assert again.citations[0].url.endswith("kilo.c#L7-L10") and "7 | int main(void) {" in again.citations[0].snippet
+    assert again.trace[0].tool == "read_file" and again.usage.requests == 2
