@@ -4,6 +4,10 @@ Building an agent that can understand and answer any questions about any public 
 
 The idea is simple: provide a GitHub URL, ask questions like "Where is this function called?" or "How does this module work?", and get answers backed by file-level citations that link to the exact commit.
 
+## Architecture Diagram 
+<img src="./assets/architecture-diagram.png" />
+
+
 ## Progress so far
 
 ### 1. Ingestion
