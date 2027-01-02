@@ -1,10 +1,14 @@
 from functools import lru_cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Literal
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    provider: Literal["anthropic", "openai"]="anthropic"   
+    openai_api_key: str = ""
+    
     github_token: str | None = None
     github_api_base: str = "https://api.github.com"
     http_timeout_s: float = 30.0
